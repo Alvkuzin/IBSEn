@@ -2,7 +2,7 @@
 
 IBSEn: **I**ntra**B**inary **S**hock **E**mission **n**-**n**ot-mea**n**i**n**g-a**n**ythi**n**g is a Python package for modeling and visualizing observational data of the gamma-ray binariy pulsars, especially PSR B1259-63. This project includes tools to compute intrabinary shock (IBS) emissivity: spectra and light curves, and fit theoretical models to light curves and spectra.
 
-**Note 02.12.2016: the code is up to date, but the documentation and tutorials may be outdated. Specifically it concerns the Doppler-boosting coefficient and the Lorentz boosting of an electron spectrum.**
+**Note 02.12.2026: the code is up to date, but the documentation and tutorials may be outdated. Specifically it concerns the Doppler-boosting coefficient and the Lorentz boosting of an electron spectrum.**
 
 ## Installation & Requirements 
 ### Installation
