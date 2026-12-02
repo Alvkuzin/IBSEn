@@ -414,6 +414,11 @@ docstr_specibs =  rf"""
         If True, transform fields and electron spectra to the comoving frame
         before radiation calculation and use comoving scattering angles for
         anisotropic IC. Default True. 
+    boost_type : str, optional
+        For recalculating the SED into co-moving frames. Whether to use
+        the ``train of blobs'' (boost_type='blob') approximation, 
+        with SED = D^4 SED', or a 'continuous flow' approximation with
+        SED = D^3/Gamma SED' (boost_type='continuous'). Default 'continuous'.
     ani_lorentz_boost : bool, optional
         Whether to use the anisotropic approximations for the Lorentz transformations
         of u_g and Teff. Default True.
@@ -543,8 +548,9 @@ class SpectrumIBS: #!!!
                  method='full',
                  ic_ani=False, 
                  sys_name=None, sys_params=None,
-                 delta_power=4, lorentz_boost=True,
+                 delta_power=4.0, lorentz_boost=True,
                  ani_lorentz_boost=True,
+                 boost_type='continuous',
                  abs_photoel=False, abs_gg=False, 
                  nh_tbabs=0.8, 
                  distance = None,
@@ -566,6 +572,7 @@ class SpectrumIBS: #!!!
         self.delta_power = delta_power
         self.lorentz_boost = lorentz_boost
         self.ani_lorentz_boost = ani_lorentz_boost
+        self.boost_type = boost_type
         self.abs_photoel = abs_photoel
         self.abs_gg = abs_gg
         
@@ -606,12 +613,14 @@ class SpectrumIBS: #!!!
             self.scat_ang_apex = self._ibs.scatter_angle_apex
             self.symm_ax = self._ibs.symm_ax
             self.dopl_apex = self._ibs.dopl_apex_eff
+            self.gamma_apex = self._ibs.gamma_max
             self.dne_de_tot = self.els.dNe_de_tot
             self.e_el = self.els.e_vals
             return
         
         ##### ---------- extended zone props, incl dNe_de ----------- ####
         self.dopls = self._ibs.dopl_mid 
+        self.gamma = self._ibs.g_mid
         self.spatial_shape = self.dopls.shape
         if self.lorentz_boost:
             b_2horns = self._ibs.b_mid_comov
@@ -712,6 +721,14 @@ class SpectrumIBS: #!!!
 
         return e_ext
     
+    def _dopl_boost_weights(self, doppler_factor, gamma, add_pow=0):
+        if self.boost_type in ('blob', 'blobs', 'b'):
+            return doppler_factor ** (self.delta_power + add_pow)
+        elif self.boost_type in ('c', 'contin', 'continuous'):
+            return doppler_factor ** (3 + add_pow) / gamma
+        else:
+            raise ValueError('boost_type should be blob or continuous.')
+    
     def sed_apex(self, e_ph, emiss_mechanism):
         """
         Calculates a non-boosted SED using the values of fields in the apex.
@@ -761,7 +778,8 @@ class SpectrumIBS: #!!!
         sed_nonabs_boosted = doppler_transform_sed(
             sed_prime = sed_apex,
             delta = self.dopl_apex, 
-            weights = self.dopl_apex ** self.delta_power,
+            weights = self._dopl_boost_weights(doppler_factor=self.dopl_apex,
+                                               gamma=self.gamma_apex),
             e_big = e_ext, 
             e_out = e_ph)
         
@@ -784,18 +802,21 @@ class SpectrumIBS: #!!!
         found), and that emissivity \propto B^(p+1)/2. So
 
         B_eff^(p+1)/2  = average( B^(p+1)/2) with 
-            weights = dopl^(delta_power+sed_slope) * n_e_relevant 
+            weights = weight_for_SED * dopl^(sed_slope) * n_e_relevant 
           
          For IC,
         in analogy, we assume that the emissivity \propto T^2 N_i (1 - cos psi).
+        With the same weights, we average T^2, U, and 1-cos(psi).
         
         Synchrotron and IC emission are then rescaled as
         sed_sy(s) = sed_eff_sy * (B(s) / B_eff)^((p_eff+1)/2) * n_i(s) / n_i_tot.
         sed_ic(s) = sed_eff_ic * (T(s) / T_eff)^2 * n_i(s) / n_i_tot.
+        For anisotropic IC, the rescaling additionally has 
+        (1-cos psi) / (1-cos psi_eff)
         
         These approximations seem to work with an accuracy of
          ~ a few % for 'syn' around 1 keV, and about 5-10 % for 1-10 keV flux,
-         ~ 10-20 % for 'ic_ani' around 1 TeV, but up to 100% for flux 0.4-10 TeV.
+         ~ 10-50 % for 'ic_ani' around 1 TeV, but up to 100% for flux 0.4-10 TeV.
 
         Parameters
         ----------
@@ -831,8 +852,9 @@ class SpectrumIBS: #!!!
             _ptot = index(dne_de_tot, self.e_el, e_el_sy_low/5., e_el_sy_high*5.)
             ptot = _ptot if np.isfinite(_ptot) else self.pe_default
             sed_slope = 0.5 * (ptot - 3.)
-            dopl_pow = self.delta_power + sed_slope
-            b_eff = avg(self.b, power=0.5*(ptot+1.), weights= n_i_syn * self.dopls**dopl_pow)
+            # dopl_pow = self.delta_power + sed_slope
+            b_eff = avg(self.b, power=0.5*(ptot+1.), weights= n_i_syn * self._dopl_boost_weights(
+                                                    self.dopls, self.gamma, sed_slope))
             kwargs = dict(B = b_eff * u.G, nEed=self.nEed_syn)
             rescale_coef = (self.b / b_eff)**(0.5*(ptot+1.)) * n_norm_sy
             
@@ -859,23 +881,25 @@ class SpectrumIBS: #!!!
             ic_r = (self.e_el > e_el_ic_low/5.)  & (self.e_el < e_el_ic_high*5.)
             n_i_ic = trapz_loglog(self.dne_de[..., ic_r]*self.e_el[ic_r], self.e_el[ic_r], axis=-1)
             n_norm_ic = n_i_ic / np.sum(n_i_ic) 
-            dopl_pow = self.delta_power + sed_ic_slope
+            # dopl_pow = self.delta_power + sed_ic_slope
             
             if emiss_mechanism in ('ic', ):
-                w_ic = self.dopls**dopl_pow * n_i_ic
+                w_ic = n_i_ic * self._dopl_boost_weights(self.dopls, self.gamma, sed_ic_slope)
                 temp_eff_eff = avg(self.temp_eff, power=T_pow, weights=w_ic)
                 u_eff = avg(self.u, power = 1.0, weights=w_ic)
-                rescale_coef = (self.temp_eff / temp_eff_eff) ** T_pow * n_norm_ic * (self.u / u_eff) 
+                rescale_coef = (self.temp_eff / temp_eff_eff) ** T_pow * n_norm_ic# * (self.u / u_eff) 
                 kwargs = dict(seed_photon_fields=[['star',
                                     temp_eff_eff * u.K,
                                     u_eff * u.erg / u.cm**3]],
                               nEed=self.nEed_ic)
                 
             if emiss_mechanism == 'ic_ani':
-                w_ic_a = self.dopls**dopl_pow * n_i_ic * one_minus_cos_psi  
+                w_ic_a = (n_i_ic *
+                          one_minus_cos_psi * 
+                          self._dopl_boost_weights(self.dopls, self.gamma, sed_ic_slope))
                 temp_eff_eff = avg(self.temp_eff, power=T_pow, weights=w_ic_a) 
                 u_eff = avg(self.u, power=1.0, weights=w_ic_a)
-                rescale_coef = (self.temp_eff / temp_eff_eff) ** T_pow * n_norm_ic * (self.u / u_eff)
+                rescale_coef = (self.temp_eff / temp_eff_eff) ** T_pow * n_norm_ic #* (self.u / u_eff)
                 one_minus_cos_psi_eff = avg(one_minus_cos_psi,
                                              power=1.0, 
                                              weights=w_ic_a,
@@ -907,7 +931,8 @@ class SpectrumIBS: #!!!
         sed_s_nonabs_boosted = doppler_transform_sed(
             sed_prime = sed_rescaled,
             delta = self.dopls, 
-            weights = self.dopls ** self.delta_power,
+            weights = self._dopl_boost_weights(doppler_factor = self.dopls,
+                                               gamma = self.gamma),
             e_big = e_ext, 
             e_out = e_ph)
         
@@ -1023,7 +1048,8 @@ class SpectrumIBS: #!!!
         sed_s_nonabs_boosted = doppler_transform_sed(
             sed_prime = sed_s_nonabs_nonboosted,
             delta = dopls_to_use, 
-            weights = dopls_to_use ** self.delta_power,
+            weights = self._dopl_boost_weights(doppler_factor = self.dopls,
+                                               gamma = self.gamma),
             e_big = e_ext, 
             e_out = e_ph)
         

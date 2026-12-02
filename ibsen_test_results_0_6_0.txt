@@ -1,0 +1,91 @@
+PSR B1259-63 periastron dist [au] =  0.8623138966114536
+----- at t=20 days after periastron -----
+effective beta =  0.035321971059500246
+-------------- IBS is 2-dimensional ----------------
+IBS opening angle =  2.4833832541305156
+----- using the cooling law: no -----
+tot number of e on IBS =  7.374226448943895e+36
+from spec, flux 0.3-10 keV =  2.479741440656851e-14
+from spec, flux 0.4-10 TeV =  1.1017391596576886e-15
+from LC, flux 0.3-10 keV =  2.479741440656851e-14
+from LC, flux 0.4-10 TeV =  1.1017391596576886e-15
+----- using the cooling law: stat_apex -----
+tot number of e on IBS =  3.3886934069104593e+39
+from spec, flux 0.3-10 keV =  1.2120545988025406e-12
+from spec, flux 0.4-10 TeV =  3.6804109945236964e-14
+from LC, flux 0.3-10 keV =  1.2120545988025406e-12
+from LC, flux 0.4-10 TeV =  3.6804109945236964e-14
+----- using the cooling law: stat_ibs -----
+tot number of e on IBS =  6.935240736627706e+39
+from spec, flux 0.3-10 keV =  3.0460743793415833e-12
+from spec, flux 0.4-10 TeV =  1.0174671793861051e-13
+from LC, flux 0.3-10 keV =  3.0460743793415833e-12
+from LC, flux 0.4-10 TeV =  1.0174671793861051e-13
+----- using the cooling law: stat_mimic -----
+tot number of e on IBS =  1.13305614983266e+40
+from spec, flux 0.3-10 keV =  3.796673203479117e-12
+from spec, flux 0.4-10 TeV =  1.5195247977476681e-13
+from LC, flux 0.3-10 keV =  3.796673203479117e-12
+from LC, flux 0.4-10 TeV =  1.5195247977476681e-13
+----- using the cooling law: leak_ibs -----
+tot number of e on IBS =  4.761541759925808e+39
+from spec, flux 0.3-10 keV =  2.673720655517146e-12
+from spec, flux 0.4-10 TeV =  9.432703658559584e-14
+from LC, flux 0.3-10 keV =  2.673720655517146e-12
+from LC, flux 0.4-10 TeV =  9.432703658559584e-14
+----- using the cooling law: leak_mimic -----
+tot number of e on IBS =  4.761541759925808e+39
+from spec, flux 0.3-10 keV =  2.673720655517146e-12
+from spec, flux 0.4-10 TeV =  9.432703658559584e-14
+from LC, flux 0.3-10 keV =  2.673720655517146e-12
+from LC, flux 0.4-10 TeV =  9.432703658559584e-14
+----- using the cooling law: adv -----
+tot number of e on IBS =  7.590691344030363e+39
+from spec, flux 0.3-10 keV =  3.0658732397982264e-12
+from spec, flux 0.4-10 TeV =  1.0508256682358433e-13
+from LC, flux 0.3-10 keV =  3.0658732397982264e-12
+from LC, flux 0.4-10 TeV =  1.0508256682358433e-13
+-------------- IBS is 3-dimensional ----------------
+IBS opening angle =  2.4833832541305156
+----- using the cooling law: no -----
+tot number of e on IBS =  7.374226448943897e+36
+from spec, flux 0.3-10 keV =  3.445586343510157e-14
+from spec, flux 0.4-10 TeV =  2.3232180808051227e-15
+from LC, flux 0.3-10 keV =  3.445586343510157e-14
+from LC, flux 0.4-10 TeV =  2.3232180808051227e-15
+----- using the cooling law: stat_apex -----
+tot number of e on IBS =  3.388693406910469e+39
+from spec, flux 0.3-10 keV =  1.8908091618047495e-12
+from spec, flux 0.4-10 TeV =  1.0039342826093765e-13
+from LC, flux 0.3-10 keV =  1.8908091618047495e-12
+from LC, flux 0.4-10 TeV =  1.0039342826093765e-13
+----- using the cooling law: stat_ibs -----
+tot number of e on IBS =  6.935240736627582e+39
+from spec, flux 0.3-10 keV =  4.716351080729125e-12
+from spec, flux 0.4-10 TeV =  2.697006670471924e-13
+from LC, flux 0.3-10 keV =  4.716351080729125e-12
+from LC, flux 0.4-10 TeV =  2.697006670471924e-13
+----- using the cooling law: stat_mimic -----
+tot number of e on IBS =  1.1330582176758841e+40
+from spec, flux 0.3-10 keV =  6.595421277301876e-12
+from spec, flux 0.4-10 TeV =  4.579693662218343e-13
+from LC, flux 0.3-10 keV =  6.595421277301876e-12
+from LC, flux 0.4-10 TeV =  4.579693662218343e-13
+----- using the cooling law: leak_ibs -----
+tot number of e on IBS =  4.761541761984932e+39
+from spec, flux 0.3-10 keV =  4.17570378813964e-12
+from spec, flux 0.4-10 TeV =  2.5184288673844647e-13
+from LC, flux 0.3-10 keV =  4.17570378813964e-12
+from LC, flux 0.4-10 TeV =  2.5184288673844647e-13
+----- using the cooling law: leak_mimic -----
+tot number of e on IBS =  4.761541761984932e+39
+from spec, flux 0.3-10 keV =  4.17570378813964e-12
+from spec, flux 0.4-10 TeV =  2.5184288673844647e-13
+from LC, flux 0.3-10 keV =  4.17570378813964e-12
+from LC, flux 0.4-10 TeV =  2.5184288673844647e-13
+----- using the cooling law: adv -----
+tot number of e on IBS =  7.590691344030083e+39
+from spec, flux 0.3-10 keV =  4.9142714424178996e-12
+from spec, flux 0.4-10 TeV =  2.9052689268175854e-13
+from LC, flux 0.3-10 keV =  4.9142714424178996e-12
+from LC, flux 0.4-10 TeV =  2.9052689268175854e-13

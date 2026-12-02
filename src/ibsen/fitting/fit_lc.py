@@ -37,25 +37,29 @@ default_params = { "sys_name": "psrb",
               "puls_b_ref" : 1.0, "puls_r_ref" : 1e13,
               "s_b_ref": 0.0, "s_r_ref": 1e13,
               "alpha_disk_deg": 15.,
-              "incl_disk_deg": -45.,
+              "incl_disk_deg": -25.,
               "f_d" : f_d_test, "f_p": 0.03, 
               "delta": d0_test, "np_disk": 3.0, "rad_prof": "pl", "r_trunk":None,
               "height_exp": 0.5,
               
               # "orientation": 'flow',
               "orientation": 'flow_p',
-              'incl_puls_vel': False,
+              'incl_puls_vel': True,
               
               "n_ibs": 15, "n_phi": 23, "gamma_max": g0_test,
               "s_max_g": SMAX, "s_max" : SMAX, "coef_quench": 0.0, "shield_star": 5.0,
               "ibs_ndim": 3,
               
-              "cooling": "stat_mimic", "to_inject_e": "secpl", "beta_e": 2.0, "p_e": 2.2,
-              "ecut": 3e13, "n_e_cut": 0.5, "eta_syn":1.0, "eta_ic": 1.0, 
+              "cooling": "stat_mimic", "to_inject_e": "secpl", "beta_e": 2.0, "p_e": 2.0,
+              "ecut": 3e13, "n_e_cut": 0.0, "eta_syn":1.0, "eta_ic": 1.0, 
               "eta_a": 1.0,  'norm_e': Norm0, 'epow_norm_e':1.0, 
 
 
               "lorentz_boost": True,
+              'el_boost_type': 'c',
+              'boost_type': 'c',
+              'el_transform': 'avg',
+              
               "mechanisms": ['s', 'i'], 
               "method" : "simple",
               "abs_gg": True,

@@ -214,7 +214,22 @@ full_spec : bool, optional
     to_cut_theta : bool, optional
         Cut injection to |theta| < ``where_cut_theta``. Default False.
     where_cut_theta : float, optional
-        Angular cut (rad) if ``to_cut_theta`` is True. Default π/2.
+        Angular cut (rad) if ``to_cut_theta`` is True. Default pi/2.
+    el_boost_type : str, optional
+        For recalculating the spectrum into co-moving frames. Whether to use
+        the ``train of blobs'' (el_boost_type='blob') approximation, 
+        with N'(E', mu') = D^-1 N(E), or a 'continuous flow' approximation with
+        N'(E', mu') = Gamma D^-2 N(E) (el_boost_type='continuous').
+        Independent from 'boost_type'.
+        Default 'continuous'.
+    el_transform : str, optional
+        How to Lorentz-transform the spectra into co-moving frames. Can be:
+            - 'iso': sets dN'/de' == dN/de (lab); e' == e.
+            - 'avg': transforms the spectrum properly; then averages 
+                dN'/de' (e', mu') over mu'.
+            - 'forward': transforms the spectrum properly; then uses the value
+                of dN'/de' (e', mu'(mu_LoS)).
+        Default 'avg'.
 
 # Spectrum / radiation
     distance : float or None, optional
@@ -227,9 +242,16 @@ full_spec : bool, optional
     ani_lorentz_boost : bool, optional
         Whether to use the anisotropic approximations for the Lorentz transformations
         of u_g and Teff. Default True.
+    boost_type : str, optional
+        For recalculating the SED into co-moving frames. Whether to use
+        the ``train of blobs'' (boost_type='blob') approximation, 
+        with SED = D^4 SED', or a 'continuous flow' approximation with
+        SED = D^3/Gamma SED' (boost_type='continuous'). 
+        Independent from 'el_boost_type'.
+        Default 'continuous'.
     method : {'full', 'simple', 'apex'}, optional
         Per-segment Naima calculation, approximate rescaling calculation, or
-        an apex-only calculation. Default 'full'.~
+        an apex-only calculation. Default 'full'.
     abs_photoel : bool, optional
         Apply photoelectric absorption. Default True.
     abs_gg : bool, optional
@@ -254,120 +276,113 @@ full_spec : bool, optional
     nEed_syn, nEed_ic : int or None, optional
         Naima integration-grid controls for synchrotron and IC calculations.
 
-Attributes
-----------
-t, bands, bands_ind, epows : ndarray or iterable
-    Stored time grid and requested flux/index band definitions.
-to_parall, n_cores, full_spec : bool, int or str, bool
-    Execution and photon-grid controls.
-sys_name, sys_params, allow_missing
-    System-parameter source and missing-parameter policy passed to
-    :func:`unpack_params`.
-T, e, M_s, M_p, M, nu_los, incl_los : float
-    Resolved system parameters; ``M = M_s + M_p`` is the Keplerian total mass.
-R_s, T_s, distance : float
-    Stellar radius [cm], stellar temperature [K], and source distance [cm].
-star, pulsar : OpticalStar, Pulsar
-    Components constructed by :meth:`set_orbit` and shared by the winds model.
-orbit : Orbit
-    Initialized orbit object built from the provided/system parameters.
-winds : Winds
-    Wind/disk/field model bound to the orbit.
-ibs_ndim, n_ibs, n_phi, s_max, gamma_max, s_max_g, orientation :
-    Stored IBS geometry controls. ``orientation`` is forwarded to the 3D IBS
-    and its apex diagnostics.
-coef_quench, shield_star : float
-    Stored IBS radiation-quenching and stellar-shielding controls.
-f_p, alpha_disk_deg, incl_disk_deg, f_d, p_enh, p_enh_times, h_enh,
-h_enh_times, np_disk, delta, height_exp, rad_prof, r_trunk, np_disk_in,
-vert_prof, hyst, k_time, alpha_interaction, incl_puls_vel :
-    Stored stellar-wind/decretion-disc and interaction controls.
-puls_b_model, puls_b_ref, puls_r_ref, puls_L_spindown, puls_sigma_magn,
-s_b_model, s_b_ref, s_r_ref :
-    Stored pulsar and optical-star magnetic-field controls.
-cooling, to_inject_e, to_inject_theta, ecut, ebr, p_e, norm_e :
-    Stored electron-transport and injection controls; the remaining electron
-    constructor options are stored under their input names as well.
-method, mechanisms, lorentz_boost, ani_lorentz_boost, ic_ani :
-    Stored :class:`SpectrumIBS` radiation controls. ``abs_photoel``,
-    ``abs_gg``, ``nh_tbabs``, ``nEed_syn``, ``nEed_ic``, ``ne_mult``, and
-    ``mode`` are likewise forwarded to each spectrum object.
-true_an : ndarray, shape (Nt,)
-    True anomalies corresponding to ``t`` after :meth:`set_orbit`.
-r_sps : ndarray, shape (Nt,)
-    Star–pulsar separation r_sp(t) [cm].
-r_pes : ndarray, shape (Nt,)
-    Pulsar→apex distance r_pe(t) [cm].
-r_ses : ndarray, shape (Nt,)
-    Star→apex distance r_se(t) [cm].
-B_p_apexs, B_s_apexs : ndarray, shape (Nt,)
-    Pulsar/stellar magnetic fields at the apex [G].
-ibs_classes : list of IBS
-    IBS objects at each time.
-els_classes : list of ElectronsOnIBS
-    Electron-population objects at each time.
-spec_classes : list of SpectrumIBS
-    Spectrum calculators at each time.
-dNe_des : ndarray
-    Midpoint electron distributions ``dN/dE`` in each IBS segment, with shape
-    ``(Nt, 2*Ns-1, Ne)`` (2D) or ``(Nt, Nphi, Ns-1, Ne)`` (3D) [eV-1].
-e_es : ndarray
-    Energy grids corresponding to ``dNe_des`` (eV).
-seds : ndarray, shape (Nt, Nph)
-    Total SEDs per time (erg s-1 cm-2).
-seds_s : ndarray
-    Per-segment SEDs with shape ``(2*Ns - 1, Nph)`` or ``(Nphi, Ns - 1, Nph)``
-    [erg s-1 cm-2].
-e_phots : list of ndarray, length Nt
-    Photon-energy grids used for the SEDs (eV).
-emiss_s : list of ndarray, length Nt
-    Per-segment energy-integrated SEDs. Their shape is ``(2*Ns-1,)`` (2D) or
-    ``(Nphi, Ns-1)`` (3D); they are not yet divided by a segment length.
-fluxes : ndarray, shape (Nt, Nb)
-    Band fluxes in ``bands`` (erg s-1 cm-2).
-indexes : ndarray, shape (Nt, Ni)
-    Photon indices fitted in ``bands_ind``.
-f_ds_eff, deltas_eff : ndarray, shape (Nt,)
-    Effective disc pressure and opening parameters sampled at ``true_an``.
-ss : ndarray
-    IBS midpoint arclength grids at each epoch: ``(Nt, 2*Ns-1)`` in 2D or
-    ``(Nt, Nphi, Ns-1)`` in 3D.
-dne_des, dne_des_tot, seds_e_tot : ndarray
-    Midpoint electron spectra, their spatial sum, and ``E^2 dN/dE`` at each
-    requested epoch.
-calculated : bool
-    True after :meth:`calculate` populates the result attributes.
+    Attributes
+    ----------
+    t, bands, bands_ind, epows : ndarray or iterable
+        Stored time grid and requested flux/index band definitions.
+    to_parall, n_cores, full_spec : bool, int or str, bool
+        Execution and photon-grid controls.
+    sys_name, sys_params, allow_missing
+        System-parameter source and missing-parameter policy passed to
+        :func:`unpack_params`.
+    T, e, M_s, M_p, M, nu_los, incl_los : float
+        Resolved system parameters; ``M = M_s + M_p`` is the Keplerian total mass.
+    R_s, T_s, distance : float
+        Stellar radius [cm], stellar temperature [K], and source distance [cm].
+    star, pulsar : OpticalStar, Pulsar
+        Components constructed by :meth:`set_orbit` and shared by the winds model.
+    orbit : Orbit
+        Initialized orbit object built from the provided/system parameters.
+    winds : Winds
+        Wind/disk/field model bound to the orbit.
+    ibs_ndim, n_ibs, n_phi, s_max, gamma_max, s_max_g, orientation :
+        Stored IBS geometry controls. ``orientation`` is forwarded to the 3D IBS
+        and its apex diagnostics.
+    coef_quench, shield_star : float
+        Stored IBS radiation-quenching and stellar-shielding controls.
+    f_p, alpha_disk_deg, incl_disk_deg, f_d, p_enh, p_enh_times, h_enh,
+    h_enh_times, np_disk, delta, height_exp, rad_prof, r_trunk, np_disk_in,
+    vert_prof, hyst, k_time, alpha_interaction, incl_puls_vel :
+        Stored stellar-wind/decretion-disc and interaction controls.
+    puls_b_model, puls_b_ref, puls_r_ref, puls_L_spindown, puls_sigma_magn,
+    s_b_model, s_b_ref, s_r_ref :
+        Stored pulsar and optical-star magnetic-field controls.
+    cooling, to_inject_e, to_inject_theta, ecut, ebr, p_e, norm_e :
+        Stored electron-transport and injection controls; the remaining electron
+        constructor options are stored under their input names as well.
+    method, mechanisms, lorentz_boost, ani_lorentz_boost, ic_ani :
+        Stored :class:`SpectrumIBS` radiation controls. ``abs_photoel``,
+        ``abs_gg``, ``nh_tbabs``, ``nEed_syn``, ``nEed_ic``, ``ne_mult``, and
+        ``mode`` are likewise forwarded to each spectrum object.
+    true_an : ndarray, shape (Nt,)
+        True anomalies corresponding to ``t`` after :meth:`set_orbit`.
+    r_sps : ndarray, shape (Nt,)
+        Star–pulsar separation r_sp(t) [cm].
+    r_pes : ndarray, shape (Nt,)
+        Pulsar→apex distance r_pe(t) [cm].
+    r_ses : ndarray, shape (Nt,)
+        Star→apex distance r_se(t) [cm].
+    B_p_apexs, B_s_apexs : ndarray, shape (Nt,)
+        Pulsar/stellar magnetic fields at the apex [G].
+    ibs_classes : list of IBS
+        IBS objects at each time.
+    els_classes : list of ElectronsOnIBS
+        Electron-population objects at each time.
+    spec_classes : list of SpectrumIBS
+        Spectrum calculators at each time.
+    dNe_des : ndarray
+        Midpoint electron distributions ``dN/dE`` in each IBS segment, with shape
+        ``(Nt, 2*Ns-1, Ne)`` (2D) or ``(Nt, Nphi, Ns-1, Ne)`` (3D) [eV-1].
+    e_es : ndarray
+        Energy grids corresponding to ``dNe_des`` (eV).
+    seds : ndarray, shape (Nt, Nph)
+        Total SEDs per time (erg s-1 cm-2).
+    seds_s : ndarray
+        Per-segment SEDs with shape ``(2*Ns - 1, Nph)`` or ``(Nphi, Ns - 1, Nph)``
+        [erg s-1 cm-2].
+    e_phots : list of ndarray, length Nt
+        Photon-energy grids used for the SEDs (eV).
+    emiss_s : list of ndarray, length Nt
+        Per-segment energy-integrated SEDs. Their shape is ``(2*Ns-1,)`` (2D) or
+        ``(Nphi, Ns-1)`` (3D); they are not yet divided by a segment length.
+    fluxes : ndarray, shape (Nt, Nb)
+        Band fluxes in ``bands`` (erg s-1 cm-2).
+    indexes : ndarray, shape (Nt, Ni)
+        Photon indices fitted in ``bands_ind``.
+    f_ds_eff, deltas_eff : ndarray, shape (Nt,)
+        Effective disc pressure and opening parameters sampled at ``true_an``.
+    ss : ndarray
+        IBS midpoint arclength grids at each epoch: ``(Nt, 2*Ns-1)`` in 2D or
+        ``(Nt, Nphi, Ns-1)`` in 3D.
+    dne_des, dne_des_tot, seds_e_tot : ndarray
+        Midpoint electron spectra, their spatial sum, and ``E^2 dN/dE`` at each
+        requested epoch.
+    calculated : bool
+        True after :meth:`calculate` populates the result attributes.
+    
+    Methods
+    -------
+    set_orbit()
+        Build and assign the :class:`Orbit` object from inputs/defaults, as well as
+        class:`OpticalStar`, class:`Pulsar`, and class:`Winds`.
+    calculate_at_time(t)
+        Compute IBS, electrons, spectrum, and derived quantities at one time;
+        returns a tuple of all per-epoch results.
+    calculate()
+        Loop over all times (optionally in parallel), fill attributes listed above.
+    sed(t), sed_s(t), s(t), sed_e_tot(t), flux(t, which), index(t, which), emiss(t),
+        r_se(t), r_sp(t), r_pe(t), b_p_apex(t), b_s_apex(t)
+        Interpolate stored SED, electron, geometric, field, or band results in
+        time. The ``r_*`` quantities are scalar physical distances, independent of
+        the barycentric coordinate origin.
+    peek(ax=None, **kwargs)
+        Quick-look plot with three panels: band fluxes, photon indices, and SEDs
+        at three representative times.
+    peek_animation(ibs_color='doppler', filename='animation.mp4', fps=None,
+                   duration=None)
+        Save an animation of the barycentric binary/IBS geometry and selected
+        electron and photon SEDs.
 
-Methods
--------
-set_orbit()
-    Build and assign the :class:`Orbit` object from inputs/defaults, as well as
-    class:`OpticalStar`, class:`Pulsar`, and class:`Winds`.
-calculate_at_time(t)
-    Compute IBS, electrons, spectrum, and derived quantities at one time;
-    returns a tuple of all per-epoch results.
-calculate()
-    Loop over all times (optionally in parallel), fill attributes listed above.
-sed(t), sed_s(t), s(t), sed_e_tot(t), flux(t, which), index(t, which), emiss(t),
-    r_se(t), r_sp(t), r_pe(t), b_p_apex(t), b_s_apex(t)
-    Interpolate stored SED, electron, geometric, field, or band results in
-    time. The ``r_*`` quantities are scalar physical distances, independent of
-    the barycentric coordinate origin.
-peek(ax=None, **kwargs)
-    Quick-look plot with three panels: band fluxes, photon indices, and SEDs
-    at three representative times.
-peek_animation(ibs_color='doppler', filename='animation.mp4', fps=None,
-               duration=None)
-    Save an animation of the barycentric binary/IBS geometry and selected
-    electron and photon SEDs.
-
-Notes
------
-* Positions in the displayed geometry are barycentric: use ``orbit.vector_s``
-  and ``orbit.vector_p`` for the star and pulsar. Shock scalings and reported
-  ``r_sp``, ``r_se``, and ``r_pe`` remain relative distances.
-* Parallel execution uses ``joblib.Parallel`` with up to ``cpu_count()-5``
-  workers (minimum 1).
 
 """
 
@@ -410,8 +425,10 @@ class LightCurve: # !!!
                 emin = 1e9, emax = 5.1e14, to_cut_e = True, 
                 emin_grid=1e8, emax_grid=5.1e14,
                 to_cut_theta =  False, 
-                where_cut_theta = pi/2,
+                where_cut_theta = 0.5*pi,
                 use_mimic_eta=False,
+                el_boost_type = 'c',
+                el_transform = 'avg',
 
                 puls_b_model = 'linear', puls_b_ref = 1, puls_r_ref = 1e13,
                 puls_L_spindown = None, puls_sigma_magn = None,
@@ -419,7 +436,7 @@ class LightCurve: # !!!
                              
                              
                 delta_power=4, lorentz_boost=True, method='full',          # spec
-                ani_lorentz_boost=True,
+                ani_lorentz_boost=True, boost_type='c',
                 abs_photoel=True, abs_gg=False, abs_gg_filename=None, nh_tbabs=0.8,
                 ic_ani=False, mechanisms=['syn', 'ic'],
                 mode='int',
@@ -428,7 +445,6 @@ class LightCurve: # !!!
                  nEed_ic = None,
                  
                  ):
-        """Store pipeline settings and construct the shared orbit, components, and winds."""
         ############## ---------- LC own arguments ---------- #################
         self.t = times # array of t to calc LC on
         self.bands = bands # tuple of bands ([e1, e2], [e3, e4]) to calc flux in
@@ -521,6 +537,8 @@ class LightCurve: # !!!
         self.emax = emax
         self.emin_grid = emin_grid
         self.emax_grid = emax_grid
+        self.el_boost_type = el_boost_type
+        self.el_transform = el_transform
         
         self.to_cut_e = to_cut_e
         self.to_cut_theta = to_cut_theta
@@ -530,6 +548,7 @@ class LightCurve: # !!!
         self.delta_power = delta_power
         self.lorentz_boost = lorentz_boost
         self.ani_lorentz_boost = ani_lorentz_boost
+        self.boost_type = boost_type
         self.method = method
         self.abs_photoel = abs_photoel
         self.abs_gg = abs_gg
@@ -827,6 +846,8 @@ class LightCurve: # !!!
                             to_cut_theta = self.to_cut_theta,
                             where_cut_theta = self._effective('where_cut_theta', i_t),
                             use_mimic_eta = self.use_mimic_eta,
+                            el_boost_type=self.el_boost_type,
+                            el_transform=self.el_transform,
                             ) 
 
         e_vals_now, dNe_de_IBS_now = els_now.calculate(to_return=True, 
@@ -835,6 +856,7 @@ class LightCurve: # !!!
                                 delta_power = self._effective('delta_power', i_t),
                                 lorentz_boost = self.lorentz_boost,
                                 ani_lorentz_boost=self.ani_lorentz_boost,
+                                boost_type=self.boost_type,
                                 method = self.method,
                                 abs_photoel = self.abs_photoel,
                                 abs_gg = self.abs_gg,

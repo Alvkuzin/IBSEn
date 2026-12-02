@@ -2,11 +2,10 @@
 import numpy as np
 from scipy.interpolate import interp1d
 from scipy.integrate import trapezoid
-from scipy.optimize import minimize_scalar, brentq
-from scipy.special import gamma
+# from scipy.optimize import minimize_scalar, brentq
+from scipy.special import gamma, roots_legendre
 from numpy import pi, sin, cos, exp
 import warnings
-# import astropy.units as u
 from astropy import constants as const
 
 
@@ -1010,15 +1009,15 @@ def g_from_beta(beta_vel):
 
 def beta_from_g(g_vel):
     """
-    Dimentionless velosity beta_vel from Lorentz factor Gamma.
+    Dimensionless velocity from Gamma, retaining nonzero speeds near Gamma=1.
     """
     
     if isinstance(g_vel, np.ndarray):
-        res = np.zeros_like(g_vel)
-        cond = (g_vel > 1.0 + 1e-7) 
+        res = np.zeros_like(g_vel, dtype=float)
+        cond = (g_vel > 1.0)
         res[cond] = ((g_vel[cond]-1.0) * (g_vel[cond]+1.0))**0.5 / g_vel[cond]
     else:
-        if g_vel > 1.0 + 1e-7:
+        if g_vel > 1.0:
             res =  ((g_vel-1.0) * (g_vel+1.0))**0.5 / g_vel
         else:
             res = 0.0
@@ -1120,11 +1119,10 @@ def lor_trans_Teff_iso(Teff_iso, gamma): # assuming u ~ T^4
     return Teff_iso * (gamma**2 * (3. + beta_from_g(gamma)**2) / 3.)**0.25
 
 
-def lor_trans_vec(vec_n, vec_beta, eps=1e-5):
+def lor_trans_vec(vec_n, vec_beta, eps=0.0):
     """
-    Lorentz tranformes a spatial unit vector vec_n (in lab frame) into 
-    a system moving with vec_beta. Everywhere where |beta| < eps, the vector
-    is left the same.
+    Aberrate a photon direction into a frame moving with vec_beta.
+    By default every nonzero velocity is transformed.
     
 
     Parameters
@@ -1136,8 +1134,8 @@ def lor_trans_vec(vec_n, vec_beta, eps=1e-5):
         one vector to define the transformation for all vectors from vec_n, 
         or an array of vectors for each vector from vec_n.
     eps : float, optional
-        A lower threshold for |beta|, below which the transformation is not
-        applied (needed because formulas contain division by 0).
+        Optional lower threshold for |beta| below which the direction is left
+        unchanged. The default 0 applies the exact transformation at all speeds.
 
     Returns
     -------
@@ -1151,39 +1149,23 @@ def lor_trans_vec(vec_n, vec_beta, eps=1e-5):
     n0 = n_from_v(n0)
     n, beta = np.broadcast_arrays(n0, b0)
 
-    beta_mag = np.linalg.norm(beta, axis=-1)
-    mask = beta_mag >= eps
-
-    out = n.copy()
-
-    if not np.any(mask):
-        return out
-
-    n_m = n[mask]           # (K,3)
-    b_m = beta[mask]        # (K,3)
-    bmag_m = beta_mag[mask] # (K,)
-
-    gamma_m = np.asarray(g_from_beta(bmag_m))  # (K,)
-    nbeta_m = np.sum(n_m * b_m, axis=-1)       # dot product, (K,)
-
-    n_par = (nbeta_m / (bmag_m**2))[:, None] * b_m
-    n_perp = n_m - n_par
-
-    denom = (1.0 - nbeta_m)  # (K,)
-
-    n_par_prime  = (n_par - b_m) / denom[:, None]
-    n_perp_prime = n_perp / (gamma_m * denom)[:, None]
-
-    n_prime = n_par_prime + n_perp_prime
-
-    out[mask] = n_prime
-    return out
+    beta_sq = np.sum(beta * beta, axis=-1)
+    if np.any(beta_sq >= 1):
+        raise ValueError("Lorentz boosts require |vec_beta| < 1.")
+    gamma = 1.0 / np.sqrt(1.0 - beta_sq)
+    nbeta = np.sum(n * beta, axis=-1)
+    # (gamma - 1) / beta**2 = gamma**2 / (gamma + 1), including beta=0.
+    coefficient = gamma**2 / (gamma + 1.0) * nbeta - gamma
+    out = (n + coefficient[..., None] * beta) / (
+        gamma * (1.0 - nbeta))[..., None]
+    return np.where((np.sqrt(beta_sq) < eps)[..., None], n, out)
 
 
 def vector_angle(n1, n2, vec_beta=np.zeros(3), lor_trans=False):
     """
-    Calculates the angle between two    UNIT vectors either in lab system, where \
-        they are given, or in a system co-moving with velosity vec_beta.
+    Calculate the angle between two directions in the lab or moving frame.
+    Inputs are normalized internally and broadcast over their last (vector)
+    axis. In the moving frame, both photon directions are aberrated.
 
     Parameters
     ----------
@@ -1200,12 +1182,10 @@ def vector_angle(n1, n2, vec_beta=np.zeros(3), lor_trans=False):
 
     Returns
     -------
-    float
-        Angle between vectors (always 0 <= angle <= pi).
+    float or np.ndarray
+        Angle between vectors in radians (always 0 <= angle <= pi).
 
     """
-    ###### making sure they are indeed unit vectors.
-    ######  If not, well, you should have read the documentation.
     n1_ = n_from_v(n1, eps=1e-10)
     n2_ = n_from_v(n2, eps=1e-10)
     if np.all(vec_beta == 0) or (not lor_trans):
@@ -1216,97 +1196,304 @@ def vector_angle(n1, n2, vec_beta=np.zeros(3), lor_trans=False):
         return np.arccos(
             np.clip(mydot(n1_prime, n2_prime), -1.0, 1.0)
             )
-
-def lor_trans_e_spec_iso(E_lab, dN_dE_lab, gamma, E_comov=None, n_mu=51, 
-                         mode=None, inv_jac=False):
+    
+def _lor_trans_e_spec_setup(E_lab, dN_dE_lab, gamma, E_comov):
     """
-    Returns (E_comov, dN_dE_comov), the angle-averaged spectrum in the co-moving
-    ('cloud') frame.
+    Common initialization for the Lorentz transformations.
+    """
+    E_lab = np.asarray(E_lab, dtype=float)
+    dN_dE_lab = np.asarray(dN_dE_lab, dtype=float)
 
-    Steps:
-      1. Build an interpolator for the lab spectrum (zero outside input range).
-      2. Define a grid of cosines mu' in [-1,1].
-      3. For each E' in E_comov, compute the Doppler-shifted lab energies
-         E = E' Γ (1 + beta mu'), then sample the lab spectrum there,
-         weight by the Jacobian J = Γ(1 + beta mu'), and integrate over mu'.
-         Currently assumes that all particles are ultra-relativistic.
-         
+    if gamma < 1.:
+        raise ValueError("gamma must be >= 1")
+
+    beta_v = beta_from_g(gamma)
+
+    # Numerically stable calculation of A_min and A_max
+    A_max = gamma * (1. + beta_v)
+    A_min = 1. / A_max
+
+    if E_comov is None:
+        if gamma == 1.:
+            E_comov = E_lab.copy()
+        else:
+            Emi = E_lab.min()
+            Ema = E_lab.max()
+
+            Emi_co = Emi * A_min
+            Ema_co = Ema * A_max
+
+            needed_len = int(np.ceil(
+                (len(E_lab) - 1)
+                * np.log(Ema_co / Emi_co)
+                / np.log(Ema / Emi)
+            )) + 1
+
+            E_comov = np.geomspace(
+                Emi_co, Ema_co, needed_len
+            )
+
+    E_comov = np.asarray(E_comov, dtype=float)
+
+    if np.all(dN_dE_lab == 0.):
+        log_lab_interp = None
+    else:
+        log_lab_interp = logrep(
+            E_lab, dN_dE_lab,
+            kind='linear',
+            bounds_error=False,
+            fill_value=-np.inf,
+        )
+
+    return E_comov, log_lab_interp, beta_v, A_min, A_max
+
+
+def _lor_trans_e_spec_kernel(
+        E_comov, A, log_lab_interp, gamma, transform_type
+    ):
+    """
+    Evaluate the transformed directional electron spectrum.
+
+    Returns 4*pi*dN'/(dE' dOmega').
+    """
+    if transform_type in ('blob', 'blobs', 'b'):
+        J = 1. / A
+
+    elif transform_type in ('continuous', 'c', 'cont', 'contin'):
+        J = gamma / A**2
+
+    else:
+        raise ValueError(
+            "transform_type must be 'blob' or 'continuous'"
+        )
+
+    E_shift = E_comov * A
+
+    if log_lab_interp is None:
+        return np.zeros_like(E_shift)
+
+    F_lab_at_E = logev(E_shift, log_lab_interp)
+
+    return J * F_lab_at_E
+
+def lor_trans_e_spec_aniso(
+        E_lab, dN_dE_lab, gamma, mu_prime,
+        E_comov=None, transform_type='blob'
+    ):
+    """
+    Transform an isotropic lab-frame electron spectrum
+    into the comoving frame at a given mu_prime.
+
+    Assumes ultra-relativistic electrons.
+
     Parameters
     ----------
-    E_lab : np.ndarray
-        1D array of lab-frame energies (must be sorted ascending).
-    dN_dE_lab : np.ndarray
-        1D array of dN/dE in lab frame, same shape as E_lab.
-    gamma : float
-        bulk Lorentz factor of the cloud.
-    E_comov : np.ndarray, optional
-        optional 1D array of desired comoving energies; if None, will use a 
-        grid spanning from min(E_lab) * Gamma * (1-beta) to 
-        max(E_lab) * Gamma * (1+beta). The default is None.
-    n_mu : int, optional
-        number of mu samples for angle-average (must be odd for symmetry). The
-        real number is calculated as int(n_mu * gamma**2).
-        The default is 51.
+    mu_prime : float
+        Cosine of the angle between the electron momentum
+        in the comoving frame and the bulk velocity.
+
+    transform_type : {'blob', 'continuous'}
+        'blob': transformation of a fixed particle collection.
+        'continuous': stationary flow segment.
 
     Returns
     -------
     E_comov : np.ndarray
-        1D array of comoving energies.
-    dN_dE_comov : ndarray
-        1D array of angle-averaged dN'/dE' in comoving frame.
+        Comoving electron energies.
 
+    dN_dE_comov : np.ndarray
+        Effective directional spectrum:
+        4*pi*dN'/(dE' dOmega'), in units of 1/energy.
     """
 
-    beta_v = beta_from_g(gamma)
-    n_mu = int(n_mu * gamma)
+    if not -1. <= mu_prime <= 1.:
+        raise ValueError("mu_prime must be in [-1, 1]")
 
-    if E_comov is None:
-        Emi = E_lab.min()
-        Ema = E_lab.max()
-        Emi_co = Emi * gamma * (1.0 - beta_v)
-        Ema_co = Ema * gamma * (1.0 + beta_v)
-        needed_len = int(len(E_lab) * np.log10(Ema_co / Emi_co) / 
-                         np.log10(Ema / Emi))
-        E_comov = np.geomspace(Emi_co, Ema_co, needed_len)
-    if np.all(dN_dE_lab == 0.):
-        return E_comov, E_comov * 0. + np.finfo(float).tiny
+    E_comov, interp, beta_v, A_min, A_max = _lor_trans_e_spec_setup( E_lab, dN_dE_lab, gamma, E_comov)
+    
+    # Equivalent to gamma * (1 + beta_v * mu_prime),
+    # but avoids cancellation near mu_prime = -1.
+    A = A_min + gamma * beta_v * (1. + mu_prime)
 
-    log_lab_interp = logrep(
-        E_lab, dN_dE_lab,
-        kind='linear',
-        bounds_error=False,
-        fill_value=-np.inf,
+    dN_dE_comov = _lor_trans_e_spec_kernel(
+        E_comov, A, interp, gamma, transform_type
     )
-    
-    
-    mode = 'g' if gamma > 1.2 else 'mu'
 
-    if mode == 'mu':
-        mu_prime = np.linspace(-1., 1., int(n_mu * gamma))
-        dN_dE_comov = np.zeros_like(E_comov)
-        Ep = E_comov[:,None]
-        E_shift = gamma * Ep * (1. + beta_v * mu_prime[None,:])
-        J = (gamma * (1. + beta_v * mu_prime))[None,:]
-        if inv_jac:
-            J = 1. / J
-        # F_lab_at_E = lab_interp(E_shift)
-        F_lab_at_E = logev(E_shift, log_lab_interp)
-        
-        integrand = J * F_lab_at_E
-        dN_dE_comov = 0.5 * trapezoid(integrand, mu_prime, axis=1) 
-    else:
-        eta = np.geomspace(gamma * (1. - beta_v), gamma * (1. + beta_v), int(n_mu))
-        dN_dE_comov = np.zeros_like(E_comov)
-        Ep = E_comov[:, None]
-        E_shift = Ep * eta[None, :]
-        J = eta[None, :]
-        if inv_jac:
-            J = 1. / J
-        # F_lab_at_E = lab_interp(E_shift)
-        F_lab_at_E = logev(E_shift, log_lab_interp)
-        integrand = J * F_lab_at_E
-        dN_dE_comov = 0.5 * trapz_loglog(integrand, eta, axis=1) / beta_v / gamma
     return E_comov, dN_dE_comov
+
+def lor_trans_e_spec_iso(
+        E_lab, dN_dE_lab, gamma,
+        E_comov=None, n_mu=51, transform_type='blob'
+    ):
+    """
+    Transform an isotropic lab-frame electron spectrum
+    into the comoving frame and integrate over angles.
+
+    Assumes ultra-relativistic electrons.
+
+    Parameters
+    ----------
+    n_mu : int
+        Number of Gauss-Legendre quadrature nodes.
+        Does not need to be odd.
+
+    transform_type : {'blob', 'continuous'}
+        'blob': transformation of a fixed particle collection.
+        'continuous': stationary flow segment.
+
+    Returns
+    -------
+    E_comov : np.ndarray
+        Comoving electron energies.
+
+    dN_dE_comov : np.ndarray
+        Angle-integrated comoving electron spectrum,
+        in units of 1/energy.
+    """
+
+    E_comov, interp, beta_v, A_min, A_max = _lor_trans_e_spec_setup(
+                                    E_lab, dN_dE_lab, gamma, E_comov )
+
+    if interp is None:
+        return E_comov, np.zeros_like(E_comov)
+
+    if beta_v == 0.:
+        return E_comov, logev(E_comov, interp)
+
+    # Integration limits in ln(A).
+    # Restrict them to the nonzero support of the lab spectrum.
+    log_A_lo = np.maximum(
+        np.log(A_min),
+        np.log(np.min(E_lab) / E_comov)
+    )
+
+    log_A_hi = np.minimum(
+        np.log(A_max),
+        np.log(np.max(E_lab) / E_comov)
+    )
+
+    valid = log_A_hi > log_A_lo
+
+    dN_dE_comov = np.zeros_like(E_comov)
+
+    # Gauss-Legendre nodes and weights on [-1, 1].
+    nodes, weights = roots_legendre(n_mu)
+
+    # Map nodes to the integration interval for each E'.
+    half = 0.5 * (log_A_hi[valid] - log_A_lo[valid])
+    mid = 0.5 * (log_A_hi[valid] + log_A_lo[valid])
+
+    log_A = mid[:, None] + half[:, None] * nodes[None, :]
+    A = np.exp(log_A)
+
+    Ep = E_comov[valid, None]
+
+    integrand = _lor_trans_e_spec_kernel(
+        Ep, A, interp, gamma, transform_type
+    )
+
+    # dmu' = A / (gamma * beta_v) * dln(A)
+    integrand *= A / (gamma * beta_v)
+
+    # Factor 1/2 for angular averaging.
+    dN_dE_comov[valid] = (
+        0.5 * half * np.sum(
+            integrand * weights[None, :], axis=1
+        )
+    )
+
+    return E_comov, dN_dE_comov
+
+# def lor_trans_e_spec_iso(E_lab, dN_dE_lab, gamma, E_comov=None, n_mu=51, 
+#                          mode=None, inv_jac=False):
+#     """
+#     Returns (E_comov, dN_dE_comov), the angle-averaged spectrum in the co-moving
+#     ('cloud') frame.
+
+#     Steps:
+#       1. Build an interpolator for the lab spectrum (zero outside input range).
+#       2. Define a grid of cosines mu' in [-1,1].
+#       3. For each E' in E_comov, compute the Doppler-shifted lab energies
+#          E = E' Γ (1 + beta mu'), then sample the lab spectrum there,
+#          weight by the Jacobian J = Γ(1 + beta mu'), and integrate over mu'.
+#          Currently assumes that all particles are ultra-relativistic.
+         
+#     Parameters
+#     ----------
+#     E_lab : np.ndarray
+#         1D array of lab-frame energies (must be sorted ascending).
+#     dN_dE_lab : np.ndarray
+#         1D array of dN/dE in lab frame, same shape as E_lab.
+#     gamma : float
+#         bulk Lorentz factor of the cloud.
+#     E_comov : np.ndarray, optional
+#         optional 1D array of desired comoving energies; if None, will use a 
+#         grid spanning from min(E_lab) * Gamma * (1-beta) to 
+#         max(E_lab) * Gamma * (1+beta). The default is None.
+#     n_mu : int, optional
+#         number of mu samples for angle-average (must be odd for symmetry). The
+#         real number is calculated as int(n_mu * gamma**2).
+#         The default is 51.
+
+#     Returns
+#     -------
+#     E_comov : np.ndarray
+#         1D array of comoving energies.
+#     dN_dE_comov : ndarray
+#         1D array of angle-averaged dN'/dE' in comoving frame.
+
+#     """
+
+#     beta_v = beta_from_g(gamma)
+#     n_mu = int(n_mu * gamma)
+
+#     if E_comov is None:
+#         Emi = E_lab.min()
+#         Ema = E_lab.max()
+#         Emi_co = Emi * gamma * (1.0 - beta_v)
+#         Ema_co = Ema * gamma * (1.0 + beta_v)
+#         needed_len = int(len(E_lab) * np.log10(Ema_co / Emi_co) / 
+#                          np.log10(Ema / Emi))
+#         E_comov = np.geomspace(Emi_co, Ema_co, needed_len)
+#     if np.all(dN_dE_lab == 0.):
+#         return E_comov, E_comov * 0. + np.finfo(float).tiny
+
+#     log_lab_interp = logrep(
+#         E_lab, dN_dE_lab,
+#         kind='linear',
+#         bounds_error=False,
+#         fill_value=-np.inf,
+#     )
+    
+    
+#     mode = 'g' if gamma > 1.2 else 'mu'
+
+#     if mode == 'mu':
+#         mu_prime = np.linspace(-1., 1., int(n_mu * gamma))
+#         dN_dE_comov = np.zeros_like(E_comov)
+#         Ep = E_comov[:,None]
+#         E_shift = gamma * Ep * (1. + beta_v * mu_prime[None,:])
+#         J = (gamma * (1. + beta_v * mu_prime))[None,:]
+#         if inv_jac:
+#             J = 1. / J
+#         # F_lab_at_E = lab_interp(E_shift)
+#         F_lab_at_E = logev(E_shift, log_lab_interp)
+        
+#         integrand = J * F_lab_at_E
+#         dN_dE_comov = 0.5 * trapezoid(integrand, mu_prime, axis=1) 
+#     else:
+#         eta = np.geomspace(gamma * (1. - beta_v), gamma * (1. + beta_v), int(n_mu))
+#         dN_dE_comov = np.zeros_like(E_comov)
+#         Ep = E_comov[:, None]
+#         E_shift = Ep * eta[None, :]
+#         J = eta[None, :]
+#         if inv_jac:
+#             J = 1. / J
+#         # F_lab_at_E = lab_interp(E_shift)
+#         F_lab_at_E = logev(E_shift, log_lab_interp)
+#         integrand = J * F_lab_at_E
+#         dN_dE_comov = 0.5 * trapz_loglog(integrand, eta, axis=1) / beta_v / gamma
+#     return E_comov, dN_dE_comov
         
 """ #!!!
 -------------------------------------------------------------------------------
@@ -1661,10 +1848,11 @@ def plot_surface_quads(ax, coords, param, cmap="coolwarm",
                        vmin=None, vmax=None, alpha=1.0,
                        edgecolor="none", linewidth=0.0,
                        colorbar=False, cbar_label="param",
-                       phi_close=False):
+                       phi_close=False, facecolor=None):
     """
     coords: (Ntheta, Nphi, 3)
     param:  (Ntheta, Nphi)
+    facecolor: a constant Matplotlib color used when param is None
     close_phi: if True, adds an extra last column equal to the first to close the seam.
     """
     P = np.asarray(coords, float)
@@ -1707,7 +1895,7 @@ def plot_surface_quads(ax, coords, param, cmap="coolwarm",
     
         colors = plt.get_cmap(cmap)(norm(s_quad))
     else:
-        colors = None
+        colors = facecolor
 
     poly = Poly3DCollection(quads, facecolors=colors, edgecolors=edgecolor,
                             linewidths=linewidth, alpha=alpha)
@@ -1726,4 +1914,3 @@ def plot_surface_quads(ax, coords, param, cmap="coolwarm",
         plt.colorbar(mappable, ax=ax, pad=0.05, label=cbar_label)
         
     return poly
-

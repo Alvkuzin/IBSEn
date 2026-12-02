@@ -2,6 +2,7 @@
 
 IBSEn: **I**ntra**B**inary **S**hock **E**mission **n**-**n**ot-mea**n**i**n**g-a**n**ythi**n**g is a Python package for modeling and visualizing observational data of the gamma-ray binariy pulsars, especially PSR B1259-63. This project includes tools to compute intrabinary shock (IBS) emissivity: spectra and light curves, and fit theoretical models to light curves and spectra.
 
+**Note 02.12.2016: the code is up to date, but the documentation and tutorials may be outdated. Specifically it concerns the Doppler-boosting coefficient and the Lorentz boosting of an electron spectrum.**
 
 ## Installation & Requirements 
 ### Installation
@@ -33,7 +34,7 @@ This project requires:
  - [Naima](https://naima.readthedocs.io/en/latest/installation.html),
  - And some standard scientific and graphic libraries. 
 
-**Note on Naima.** I realized there are sometimes unexpected conflicts with Naima dependencies. That's why the IBSEn dependence includes one particular Naima commit. 
+**Note on Naima.** Sometimes there are sometimes unexpected conflicts with Naima dependencies. That's why the IBSEn dependence includes one particular Naima commit. 
 
 
 ### Test the installation
@@ -56,7 +57,7 @@ results for manual comparison:
 python test_ibsen.py --testall True --ndim -1 > my_test.txt 
 
 ```
-Compare the output with the file `ibsen_test_results_0_5_16.txt`
+Compare the output with the file `ibsen_test_results_0_6_0.txt`
 
 ## Usage
 There is a poor attempt at the graphical interface: run it with

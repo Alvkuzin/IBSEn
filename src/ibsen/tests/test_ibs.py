@@ -28,3 +28,38 @@ def test_ibs_tables(case_name):
                 rtol=RTOL, atol=ATOL_BY_UNIT[unit], equal_nan=False,
                 err_msg=f"{case_name}/{name}: {column} differs from the saved reference",
             )
+
+
+@pytest.mark.parametrize("color", ["k", "tab:orange", "#12abef", (0.1, 0.2, 0.3)])
+def test_ibs3d_peek_accepts_matplotlib_colors(color):
+    import matplotlib.colors as mcolors
+    import matplotlib.pyplot as plt
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+    from .ibs_cases import build_ibs
+
+    ibs = build_ibs("psrb_3d_none_p20d")
+    # The compact regression fixture deliberately skips orbit plotting tables.
+    ibs.winds.orbit.n = 31
+    ibs.winds.orbit._calculate()
+    fig = plt.figure()
+    ax = fig.add_subplot(111, projection="3d")
+    try:
+        returned_ax = ibs.peek(
+            fig=fig, ax=ax, ibs_color=color, alpha=1.0, colorbar=True,
+        )
+        fig.canvas.draw()
+
+        surfaces = [
+            collection for collection in ax.collections
+            if isinstance(collection, Poly3DCollection)
+        ]
+        assert returned_ax is ax
+        assert len(surfaces) == 1
+        np.testing.assert_allclose(
+            np.asarray(surfaces[0].get_facecolor())[0],
+            mcolors.to_rgba(color),
+        )
+        assert len(fig.axes) == 1  # Constant colors do not create a colorbar.
+    finally:
+        plt.close(fig)

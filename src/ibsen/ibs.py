@@ -7,7 +7,7 @@ from ibsen.ibs_norm import IBS_norm, IBS_norm3D
 from ibsen.utils import plot_with_gradient, \
  lor_trans_ug_iso, lor_trans_b_iso, lor_trans_Teff_iso, rotated_vector, absv, \
      plot_surface_quads, vector_angle, n_from_v, vec_between, trapz_loglog, doppler_delta,\
-         project_point_for_gg
+         project_point_for_gg, beta_from_g
 from ibsen.absorption.absorption import gg_analyt, gg_tab_d_mu
 from ibsen.get_obs_data import known_names
 
@@ -70,7 +70,7 @@ ibs_docstring = f"""
         mirroring). Default is 31.
     include_incl_in_los : bool, optional
         If True, include ``orbit.incl_los`` in the line-of-sight vector;
-        otherwise use its projection onto the orbital plane. Default False.
+        otherwise use its projection onto the orbital plane. Default True.
     abs_gg_filename : str or None, optional
         Name of the file with tabukated gg-opacity. If None (default),
         IBSEn searches for a file tabulated for winds.sys_name if it is in
@@ -161,12 +161,12 @@ ibs_docstring = f"""
 
     Notes
     -----
-    * The line of sight is built from the orbit’s ``nu_los`` as
-      ``[cos(nu_los), sin(nu_los), 0]`` and the normalized IBS is rotated by
+    * The line of sight is built from the orbit’s ``nu_los`` and ``incl_los``
+      (or projected onto the plane if explicitly requested). The IBS is rotated by
       ``π + true_an(t_forbeta)`` before rescaling, aligning the symmetry axis
       with the star–pulsar line. 
-    * Most non-length attributes/methods (e.g., ``dopl``, scattering angles)
-      are accessed via delegation to ``ibs_n`` (``__getattr__``). 
+    * Scattering angles use physical star-relative vectors. Other normalized
+      attributes/methods are accessed via ``ibs_n`` (``__getattr__``).
 
     See Also
     --------
@@ -181,7 +181,7 @@ class IBS: #!!!
     def __init__(self, t_to_calculate_beta_eff, s_max=1.0, gamma_max=3.0, s_max_g=4.0, n=31, 
                  winds = None, coef_quench=0.0,
                  abs_gg_filename = None,
-                 include_incl_in_los=False):
+                 include_incl_in_los=True):
         """Initialize and calculate the planar shock at one orbital epoch."""
         self.t_forbeta = t_to_calculate_beta_eff
         self.gamma_max = gamma_max
@@ -312,7 +312,7 @@ class IBS: #!!!
     
         
     
-    def s_interp(self, s_, what):
+    def s_interp(self, where, what, input_value='s'):
         """
         Returns the interpolated value of 'what' (x, y, ...) at the coordinate 
         s_ [cm].
@@ -332,15 +332,19 @@ class IBS: #!!!
             data = getattr(self, what)
         except AttributeError:
             raise ValueError(f"No such attribute '{what}' in IBS.")
+        try:
+            x_coors = getattr(self, input_value)
+        except AttributeError:
+            raise ValueError(f"No such input '{input_value}' in IBS.")
         ##### here I set fill_value='extrapolate' instead of raising an error_1horn
         ##### or like filling with NaNs, cause the values at the ends of an
         ##### IBS sometimes behave weirdly, and we DO need these values. So
         ##### since this is the internal function that should not be used
         ##### by an external user, we put `extrapolate` and use it VERY
         ##### cautiously!!!
-        interpolator = interp1d(self.s, data, kind='linear', 
+        interpolator = interp1d(x_coors, data, kind='linear', 
                     bounds_error=False, fill_value='extrapolate')
-        return interpolator(s_)
+        return interpolator(where)
     
     def gma(self, s):
         """Bulk Lorentz factor at signed planar arclength ``s`` [cm]."""
@@ -356,6 +360,38 @@ class IBS: #!!!
         """Bulk Lorentz factor along the IBS-mid"""
         return self.gma(s = self.s_mid)
     
+    @property
+    def vec_beta(self):
+        """Physical flow velocity divided by c at the nodes."""
+        return n_from_v(self.unit_beta) * beta_from_g(self.g)[..., None]
+
+    @property
+    def vec_beta_mid(self):
+        """Midpoint flow velocity; normalize the averaged tangent first."""
+        return n_from_v(self.unit_beta_mid) * beta_from_g(self.g_mid)[..., None]
+
+    @property
+    def scattering_angle(self):
+        """Lab angle between incoming stellar photons and outgoing observer rays."""
+        return vector_angle(self.vec_sIBS, self.unit_los)
+
+    @property
+    def scattering_angle_mid(self):
+        """Lab scattering angle evaluated at physical segment midpoints."""
+        return vector_angle(self.vec_sIBS_mid, self.unit_los)
+
+    @property
+    def scattering_angle_comov(self):
+        """Scattering angle after aberrating both rays into the local flow frame."""
+        return vector_angle(self.vec_sIBS, self.unit_los,
+                            vec_beta=self.vec_beta, lor_trans=True)
+
+    @property
+    def scattering_angle_mid_comov(self):
+        """Comoving scattering angle evaluated at physical segment midpoints."""
+        return vector_angle(self.vec_sIBS_mid, self.unit_los,
+                            vec_beta=self.vec_beta_mid, lor_trans=True)
+
     @property
     def dopl_star(self):
         """Doppler-factor at the IBS for the direction to the star"""
@@ -405,9 +441,6 @@ class IBS: #!!!
                          incl_los=self.winds.orbit.incl_los)
                            for i in range(self.x.size)])
         else:
-            # gg_res = gg_tab(E=e_phot, x=self.x-self.x_s[None], y=self.y-self.y_s[None],
-            #                 orb=self.winds.orbit,
-            #                 filename=filename, what_return=what_return)
             gg_res = gg_tab_d_mu(E = e_phot, vec_init=self.vec_sIBS,
                                  n_los=self.winds.orbit.unit_los,
                                  filename=filename, what_return=what_return)
@@ -454,12 +487,6 @@ class IBS: #!!!
                          incl_los=self.winds.orbit.incl_los)
                            for i in range(self.x_mid.size)])
         else:
-            # gg_res = gg_tab(E=e_phot, x=self.x_mid-self.x_s[None], y=self.y_mid-self.y_s[None],
-            #                 orb=self.winds.orbit,
-            #                 filename=filename, what_return=what_return)
-            # gg_res = gg_tab(E=e_phot, x=self.x_mid-self.x_s[None], y=self.y_mid-self.y_s[None],
-            #                 orb=self.winds.orbit,
-            #                 filename=filename, what_return=what_return)
             gg_res = gg_tab_d_mu(E = e_phot, vec_init=self.vec_sIBS_mid,
                                  n_los=self.winds.orbit.unit_los,
                                  filename=filename, what_return=what_return)
@@ -503,22 +530,10 @@ class IBS: #!!!
                          nu_los=self.winds.orbit.nu_los,
                          incl_los=self.winds.orbit.incl_los)
         else:
-            # gg_res = gg_tab(E=e_phot,
-            #                 x=self.x_apex_coord - self.x_s,
-            #                 y=self.y_apex_coord - self.y_s,
-            #                 orb=self.winds.orbit,
-            #                 filename=filename, what_return=what_return)
-            # gg_res = gg_tab_d_mu(E = e_phot, vec_init=self.vec_sIBS,
-            #                      n_los=self.winds.orbit.unit_los,
-            #                      filename=filename, what_return=what_return)
-            
             apex_vec = np.array([self.x_apex_coord - self.x_s,
                                  self.y_apex_coord - self.y_s,
                                  0.])
             gg_res = gg_tab_d_mu(E=e_phot, 
-                            # x=self.x_apex_coord - self.vec_s[0],
-                            # y=self.y_apex_coord - self.vec_s[1],
-                            # orb=self.winds.orbit,
                             vec_init=apex_vec,
                             filename=filename, 
                             n_los=self.winds.orbit.unit_los,
@@ -954,16 +969,11 @@ class IBS3D: #!!!
         self.vec_s = r_s_vec
         
         _r_sp = absv(r_sp_vec)
-        # ``ibs_n.r_vec`` is P->IBS.  Scale it and add the barycentric
-        # pulsar position to obtain the physical, barycentric IBS points.
-        # In contrast, ``ibs_n.r1_vec`` is S->IBS, so it must never receive
-        # this barycentric translation.
         for suffix in ("", "_mid"):
             p_to_ibs = _r_sp * getattr(self.ibs_n, "r_vec" + suffix)
             r_vec = p_to_ibs + r_p_vec[None, None, :]
             setattr(self, "r_vec" + suffix, r_vec)
 
-            # Derive displacement vectors from the physical endpoints.
             s_to_ibs = r_vec - r_s_vec[None, None, :]
             setattr(self, "vec_sIBS" + suffix, s_to_ibs)
             setattr(self, "r1_vec" + suffix, s_to_ibs)
@@ -975,10 +985,6 @@ class IBS3D: #!!!
         for name, i in zip(("x", "y", "z"), (0, 1, 2)):
             for suffix in ("", "_mid"):
                 setattr(self, name+suffix, getattr(self, "r_vec"+suffix)[..., i])
-
-            # Segment endpoints are barycentric points, rather than scaled
-            # normalized coordinates.  The differences below remain physical
-            # displacement vectors and are therefore translation-invariant.
             coord = getattr(self, name)
             setattr(self, name + "_m", coord[:, :-1])
             setattr(self, name + "_p", coord[:, 1:])
@@ -1002,7 +1008,6 @@ class IBS3D: #!!!
             setattr(self, name + "_m", distance[:, :-1])
             setattr(self, name + "_p", distance[:, 1:])
 
-   
         vec_apex = self.winds.orbit.vector_p(self.t_forbeta) + (-self.symm_ax) * self.r_pe 
         self.x_apex_coord = vec_apex[0]
         self.y_apex_coord = vec_apex[1]
@@ -1033,7 +1038,7 @@ class IBS3D: #!!!
     #         vector_angle(self.winds.orbit.unit_los, self.symm_ax),
     #     )
     
-    def s_interp(self, s_, what):
+    def s_interp(self, where, what, input_value='s'):
         """
         Returns the interpolated value of 'what' (x, y, ...) at the coordinate 
         s_ [cm] averaged over phi-angle. This means that only the `what` is
@@ -1052,18 +1057,17 @@ class IBS3D: #!!!
         """
         try:
             data = getattr(self, what)
+            phi_avg_data = np.average(data, axis=0)
         except AttributeError:
-            raise ValueError(f"No such attribute '{what}' in IBS.")
-        ##### here I set fill_value='extrapolate' instead of raising an error_1horn
-        ##### or like filling with NaNs, cause the values at the ends of an
-        ##### IBS sometimes behave weirdly, and we DO need these values. So
-        ##### since this is the internal function that should not be used
-        ##### by an external user, we put `extrapolate` and use it VERY
-        ##### cautiously!!!
-        phi_avg_data = np.average(data, axis=0)
-        interpolator = interp1d(self.s[0, :], phi_avg_data, kind='linear', 
+            raise ValueError(f"No such attribute '{what}' in IBS3D or it cannot be phi-averaged")
+        try:
+            x_coord = getattr(self, input_value)
+            x_coord = x_coord[0, :]
+        except AttributeError:
+            raise ValueError(f"No such input '{input_value}' in IBS3D or it doesn't have the correct dimention.")
+        interpolator = interp1d(x_coord, phi_avg_data, kind='linear', 
                     bounds_error=False, fill_value='extrapolate')
-        return interpolator(s_)
+        return interpolator(where)
     
     def gma(self, s):
         """Bulk Lorentz factor at 3D-shock arclength ``s`` [cm]."""
@@ -1079,6 +1083,38 @@ class IBS3D: #!!!
         """Bulk Lorentz factor along the IBS-mid"""
         return self.gma(s = self.s_mid)
     
+    @property
+    def vec_beta(self):
+        """Physical flow velocity divided by c at the nodes."""
+        return n_from_v(self.unit_beta) * beta_from_g(self.g)[..., None]
+
+    @property
+    def vec_beta_mid(self):
+        """Midpoint flow velocity; normalize the averaged tangent first."""
+        return n_from_v(self.unit_beta_mid) * beta_from_g(self.g_mid)[..., None]
+
+    @property
+    def scattering_angle(self):
+        """Lab angle between incoming stellar photons and outgoing observer rays."""
+        return vector_angle(self.vec_sIBS, self.unit_los)
+
+    @property
+    def scattering_angle_mid(self):
+        """Lab scattering angle evaluated at physical segment midpoints."""
+        return vector_angle(self.vec_sIBS_mid, self.unit_los)
+
+    @property
+    def scattering_angle_comov(self):
+        """Scattering angle after aberrating both rays into the local flow frame."""
+        return vector_angle(self.vec_sIBS, self.unit_los,
+                            vec_beta=self.vec_beta, lor_trans=True)
+
+    @property
+    def scattering_angle_mid_comov(self):
+        """Comoving scattering angle evaluated at physical segment midpoints."""
+        return vector_angle(self.vec_sIBS_mid, self.unit_los,
+                            vec_beta=self.vec_beta_mid, lor_trans=True)
+
     @property
     def dopl_star(self):
         """Doppler-factor at the IBS for the direction to the star"""
@@ -1129,12 +1165,6 @@ class IBS3D: #!!!
                            for _x, _y in zip(self.vec_sIBS[0, :, 0], self.vec_sIBS[0, :, 1])])
             gg_res = np.array([gg_res_1horn for _i in range(self.n_phi)])
         else:
-            # proj_vecs = project_point_for_gg(self.vec_sIBS, self.unit_los)
-            # xproj, yproj = np.average(proj_vecs[..., 0], axis=0), np.average(proj_vecs[..., 1], axis=0)
-            # gg_res_1horn = gg_tab(E=e_phot, x=xproj, y=yproj, 
-                            # orb=self.winds.orbit,
-                            # filename=filename, what_return=what_return)
-            # gg_res = np.array([gg_res_1horn for _i in range(self.n_phi)])
             gg_res = gg_tab_d_mu(E = e_phot, vec_init=self.vec_sIBS,
                                  n_los=self.winds.orbit.unit_los,
                                  filename=filename, what_return=what_return)
@@ -1175,12 +1205,6 @@ class IBS3D: #!!!
                            for _x, _y in zip(self.vec_sIBS_mid[0, :, 0], self.vec_sIBS_mid[0, :, 1])])
             gg_res = np.array([gg_res_1horn for _i in range(self.n_phi)])
         else:
-            # proj_vecs_mid = project_point_for_gg(self.vec_sIBS_mid, self.unit_los)
-            # xproj, yproj = np.average(proj_vecs_mid[..., 0], axis=0), np.average(proj_vecs_mid[..., 1], axis=0)
-            # gg_res_1horn = gg_tab(E=e_phot, x=xproj, y=yproj, 
-            #                 orb=self.winds.orbit,
-            #                 filename=filename, what_return=what_return)
-            # gg_res = np.array([gg_res_1horn for _i in range(self.n_phi)])
             gg_res = gg_tab_d_mu(E = e_phot, vec_init=self.vec_sIBS_mid,
                                  n_los=self.winds.orbit.unit_los,
                                  filename=filename, what_return=what_return)
@@ -1224,19 +1248,10 @@ class IBS3D: #!!!
                          nu_los=self.winds.orbit.nu_los,
                          incl_los=self.winds.orbit.incl_los)
         else:
-            # gg_res = gg_tab(E=e_phot, 
-                            # x=self.x_apex_coord - self.vec_s[0],
-                            # y=self.y_apex_coord - self.vec_s[1],
-                            # orb=self.winds.orbit,
-                            # filename=filename, 
-                            # what_return=what_return)
             apex_vec = np.array([self.x_apex_coord - self.vec_s[0],
                                  self.y_apex_coord - self.vec_s[1],
                                  self.z_apex_coord - self.vec_s[2]])
             gg_res = gg_tab_d_mu(E=e_phot, 
-                            # x=self.x_apex_coord - self.vec_s[0],
-                            # y=self.y_apex_coord - self.vec_s[1],
-                            # orb=self.winds.orbit,
                             vec_init=apex_vec,
                             filename=filename, 
                             n_los=self.winds.orbit.unit_los,
@@ -1510,7 +1525,8 @@ class IBS3D: #!!!
         if ax is None:
             fig = plt.figure()
             ax = fig.add_subplot(111, projection="3d")   
-        
+
+        surface_color = None
         if ibs_color == 'doppler':
             color_param = self.dopl
             bar_label_ = r'doppler factor $\delta$'
@@ -1527,11 +1543,12 @@ class IBS3D: #!!!
             color_param = self.gg_abs(e_phot=E_for_gg,
                                      what_return='tau')
             bar_label_ = r'$\tau \gamma-\gamma $'
-        elif hasattr(self, ibs_color):
+        elif isinstance(ibs_color, str) and hasattr(self, ibs_color):
             color_param = getattr(self, ibs_color)
             bar_label_ = ibs_color
         elif mcolors.is_color_like(ibs_color):
-            color_param = ibs_color
+            color_param = None
+            surface_color = ibs_color
             bar_label_ = None
             colorbar = False
         else:
@@ -1543,7 +1560,8 @@ class IBS3D: #!!!
         if scale in ('lin', 'linear'):
             pass
         elif scale == 'log':
-            color_param = np.log10(color_param)
+            if color_param is not None:
+                color_param = np.log10(color_param)
         else:
             raise ValueError("'scale' can be 'linear' or 'log'.")
 
@@ -1588,16 +1606,11 @@ class IBS3D: #!!!
         plot_surface_quads(ax=ax, coords=self.r_vec, param=color_param, linewidth=linewidth,
                            edgecolor=edgecolor, colorbar=colorbar, phi_close=True,
                            cbar_label=bar_label_, alpha=alpha,
+                           facecolor=surface_color,
                            )
-        # ax.scatter(xstar_, ystar_, zstar_, color='b')
-        # ax.set_xlim(-2, 2)
-        # ax.set_ylim(-2, 2)
-        # ax.set_zlim(-2, 2)
         xlos_, ylos_, zlos_ = self.unit_los * x_scale
         ax.quiver(_xs, _ys, star_vector[2], xlos_, ylos_, zlos_,
                   arrow_length_ratio=0.12, linewidth=2, color='g')
-        # ax.legend()
-        # return line_ 
         return ax
 
     

@@ -3,13 +3,13 @@ import numpy as np
 from numpy import pi, sin, exp
 import astropy.units as u
 from astropy import constants as const
-from scipy.integrate import trapezoid, cumulative_trapezoid, solve_ivp
+from scipy.integrate import trapezoid, cumulative_trapezoid, solve_ivp, quad
 from scipy.interpolate import interp1d
 from scipy.optimize import brentq
 
 from ibsen.utils import  beta_from_g, loggrid, t_avg_func, \
     trapz_loglog, lor_trans_e_spec_iso, pl, ecpl, secpl, bkpl, interplg_positive, \
-        interplg
+        interplg, lor_trans_e_spec_aniso, vector_angle, mydot, absv
 from ibsen.fitting.utils_fit import index_simple
 from ibsen.transport_solvers.transport_on_ibs_solvers import (
     nonstat_characteristic_solver, solveTranspFDM)
@@ -896,7 +896,22 @@ class ElectronsOnIBS: #!!!
     use_mimic_eta : bool, optional
         Whether to use the specially defined eta_a(s) when cooling='stat_mimic'.
         Default False
-
+    el_boost_type : str, optional
+        For recalculating the spectrum into co-moving frames. Whether to use
+        the ``train of blobs'' (el_boost_type='blob') approximation, 
+        with N'(E', mu') = D^-1 N(E), or a 'continuous flow' approximation with
+        N'(E', mu') = Gamma D^-2 N(E) (el_boost_type='continuous').
+        Default 'continuous'.
+    el_transform : str, optional
+        How to Lorentz-transform the spectra into co-moving frames. Can be:
+            - 'iso': sets dN'/de' == dN/de (lab); e' == e.
+            - 'avg': transforms the spectrum properly; then averages 
+                dN'/de' (e', mu') over mu'.
+            - 'forward': transforms the spectrum properly; then uses the value
+                of dN'/de' (e', mu'(mu_LoS)).
+        Default 'avg'.
+            
+        
     Attributes
     ----------
     ibs : IBS/IBS3D
@@ -1067,6 +1082,8 @@ class ElectronsOnIBS: #!!!
                  eta_a = None, eta_syn = 1., eta_ic = 1.,
                  emin = 1e9, emax = 5.1e14, 
                  emin_grid=1e8, emax_grid=5.1e14,
+                 el_boost_type='continuous',
+                 el_transform='avg',
                  to_cut_e = True, 
                  to_cut_theta =  False, 
                  where_cut_theta = pi/2,
@@ -1103,6 +1120,8 @@ class ElectronsOnIBS: #!!!
         self.emax = emax  # maximum energy for the injection function
         self.emin_grid = emin_grid  # minimum energy for e-energy grid
         self.emax_grid = emax_grid  # maximum energy for e-energy grid
+        self.el_boost_type = el_boost_type
+        self.el_transform = el_transform
         
         self.to_cut_e = to_cut_e # whether to leave only the part emin < e < emax
         self.to_cut_theta = to_cut_theta # whether to inject only at theta < where_cut_theta
@@ -1170,9 +1189,7 @@ class ElectronsOnIBS: #!!!
             The cutoff energy [eV].
 
         """
-        _b = self.ibs.s_interp(s_  = spat_coord, what = 'b')
-        if self.ibs.ndim == 3:
-            _b = np.average(_b, axis=0)
+        _b = self.ibs.s_interp(where = spat_coord, what = 'b', input_value=type_coord)
         res = self.ecut * (1.0 / _b)**self.n_e_cut
         return res
         
@@ -1231,6 +1248,7 @@ class ElectronsOnIBS: #!!!
                           eta_syn = self.eta_syn,
                           eta_IC = eta_ic_eff,
                           dist_ad = self.ibs.s_interp(s_, 'r'), 
+                          # dist_ad = self.ibs.r_sp,
                           
                           )
     
@@ -1268,7 +1286,7 @@ class ElectronsOnIBS: #!!!
 
         """
         if type_coord == 's':
-            thetas_here = self.ibs.s_interp(s_  = spat_coord, what = 'theta')
+            thetas_here = self.ibs.s_interp(spat_coord, what = 'theta')
         elif type_coord == 'theta':
             thetas_here = spat_coord
         else:
@@ -1282,7 +1300,7 @@ class ElectronsOnIBS: #!!!
             raise ValueError("I don't know this `to_inject_theta`. It should be {'2d', '3d'}.")
             
         if type_coord == 's':
-            ds_dthetas_here =  self.ibs.s_interp(s_  = spat_coord,
+            ds_dthetas_here =  self.ibs.s_interp(spat_coord,
                                                  what = 'ds_dtheta')
             thetas_part /= ds_dthetas_here
             
@@ -1400,13 +1418,25 @@ class ElectronsOnIBS: #!!!
         return result
 
 
-    def analyt_adv_Ntot_self(self):
-        """
-        Analytically calculated the total number of electrons
-        on the IBS horn, i.e. integrated over energies. If 
-        f1(s) = \int f_inject(s, e) de, then
-        Ntot(s) = \int_0^s f1(s') / v(s') ds', where v(s) is the bulk
-        motion velocity along the IBS.
+    def analyt_adv_Ntot_self(self, epsrel=1e-6):
+        r"""Evaluate the energy-integrated A.8 normalization along one horn.
+
+        With q(s) = integral f_inject(s, E) dE, the required integral is
+        N(s) = integral_0^s q(s') / v(s') ds'. For the IBS velocity law
+        Gamma(s) = 1 + a*s, substitute s = L*u**2, where L is the horn length.
+        Writing k = a*L gives the regular Jacobian
+
+            ds / v = 2*L*(1 + k*u**2) / (c*sqrt(k)*sqrt(2 + k*u**2)) du.
+
+        Its apex limit is finite, including for nonzero q(0). Thus neither
+        a numerical 0/0 nor the velocity floor in ``vel`` enters this integral.
+        Adaptive quadrature is split at the spatial interpolation knots and
+        injection cutoff. The energy integral retains the existing log grid.
+
+        Parameters
+        ----------
+        epsrel : float, optional
+            Relative tolerance for the spatial quadrature, default 1e-6.
 
         Returns
         -------
@@ -1414,17 +1444,50 @@ class ElectronsOnIBS: #!!!
             The total number of electrons in a point
               on the IBS.
 
-        """        
-        s_1d_touse = np.linspace(0, np.max(self.ibs.s_max_cm) * 1.02, 241)
+        Raises
+        ------
+        ValueError
+            If the horn has no outward acceleration (Gamma_max <= 1).
+            Zero velocity everywhere does not admit this advective solution.
+        """
+        s_values = np.asarray(self.s_1d_dim, dtype=float)
+        if np.any(~np.isfinite(s_values)) or np.any(s_values < 0):
+            raise ValueError("A.8 requires finite, nonnegative horn arclengths.")
+        length = np.max(s_values)
+        if length == 0:
+            return np.zeros_like(s_values)
+        # Use the actual, possibly quenched Gamma_max of the normalized IBS.
+        # Form Gamma-1 directly to avoid subtractive cancellation near the apex.
+        k = (self.ibs.ibs_n.gamma_max - 1.0) * length / self.ibs.s_max_g
+        if not np.isfinite(k) or k <= 0:
+            raise ValueError("A.8 requires Gamma_max > 1 and positive s_max_g; "
+                             "zero flow has no finite advective normalization.")
+
         e_vals = loggrid(self.emin_grid, self.emax_grid, 201)
-        ss_, ee_ = np.meshgrid(s_1d_touse, e_vals, indexing='ij')
-        f_se = self.f_inject(ss_, ee_)
-        f_s = trapz_loglog(f_se, e_vals, axis=-1)
-        v_ = self.vel(s_1d_touse)
-        res_ = cumulative_trapezoid(f_s/v_, s_1d_touse, initial=0)
-        spl_ = interp1d(s_1d_touse, res_)
-        dnds = spl_(self.s_1d_dim)
-        return dnds
+
+        def integrand(u):
+            s = length * u**2
+            q = trapz_loglog(self.f_inject(np.full_like(e_vals, s), e_vals),
+                            e_vals, axis=-1)
+            jacobian = (2.0 * length / (C_LIGHT * np.sqrt(k))
+                        * (1.0 + k*u**2) / np.sqrt(2.0 + k*u**2))
+            return float(q * jacobian)
+
+        knots = np.unique(np.r_[0.0, s_values])
+        if self.to_cut_theta:
+            def cutoff(s):
+                return float(np.abs(self.ibs.s_interp(s, 'theta'))
+                             - self.where_cut_theta)
+
+            if cutoff(0.0) < 0 < cutoff(length):
+                s_cut = brentq(cutoff, 0.0, length)
+                knots = np.unique(np.r_[knots, s_cut])
+
+        u_knots = np.sqrt(knots / length)
+        increments = [quad(integrand, lo, hi, epsabs=0.0, epsrel=epsrel)[0]
+                      for lo, hi in zip(u_knots[:-1], u_knots[1:])]
+        cumulative = np.r_[0.0, np.cumsum(increments)]
+        return cumulative[np.searchsorted(knots, s_values)]
         
     
     def analyt_adv_Ntot(self, s_1d, f_inj_integrated):
@@ -1642,49 +1705,83 @@ class ElectronsOnIBS: #!!!
         self.n_i_mid = trapz_loglog(np.abs(self.dNe_de_mid),
                                         self.e_vals, axis=-1) 
         self.ntot = np.sum(self.n_i_mid) 
+        
+    def _e_vals_comov(self, e_lab, g):
+        beta_v_ = beta_from_g(g)
+        emi_co = np.min(e_lab) * np.min(g * (1.0 - beta_v_))
+        ema_co = np.max(e_lab) * np.max(g * (1.0 + beta_v_))
+        needed_len = int(len(e_lab) * np.log10(ema_co / emi_co) / 
+                         np.log10(np.max(e_lab) / np.min(e_lab)))
+        e_comov = np.geomspace(emi_co, ema_co, needed_len)
+        return e_comov
+        
+    def _calculate_comoving_one_zone(self, _e_vals, _dNede, _g, e_comov):
+        if self.el_transform == 'avg':
+            _, dn_comov_ = lor_trans_e_spec_iso(E_lab=_e_vals,
+                                             dN_dE_lab=_dNede,
+                                             gamma=_g,
+                                             E_comov=e_comov,
+                                             transform_type=self.el_boost_type)
+        else:
+            raise ValueError('in _calculate_comoving_one_zone, el_transform',
+                             'should be only avg or forward')
+        return dn_comov_
     
-    def _calculate_comoving_e_spec(self):
+    def _calculate_comoving_e_spec_aux(self):
         """
         Calculate e-spectrum in the co-moving reference frame on the 
         extended grid of e-energies.
         """
-                
-        beta_v_ = beta_from_g(self.ibs.g_mid)
-        emi_co = np.min(self.e_vals) * np.min(self.ibs.g_mid * (1.0 - beta_v_))
-        ema_co = np.max(self.e_vals) * np.max(self.ibs.g_mid * (1.0 + beta_v_))
-        needed_len = int(len(self.e_vals) * np.log10(ema_co / emi_co) / 
-                         np.log10(np.max(self.e_vals) / np.min(self.e_vals)))
-        e_comov = np.geomspace(emi_co, ema_co, needed_len)
-        self.e_vals_comov = e_comov
         if self.ibs.ndim == 2:
-            dNe_de_mid_comov= np.zeros((self.ibs.s_mid.size, e_comov.size))
-            for i_s, gamma in zip( range(self.ibs.s_mid.size), self.ibs.g_mid ):
-                # if (self.e_vals.size<2) or (self.dNe_de_mid[i_s, :].size<2):
-                #     raise ValueError(f'in e-trans, e-size={self.e_vals.size}, dnde size={self.dNe_de_mid[i_s, :].size}')
-                # print(self.e_vals.size, self.dNe_de_mid[i_s, :].size)    
-                e_, dn_comov_ = lor_trans_e_spec_iso(E_lab=self.e_vals,
-                                                     dN_dE_lab=self.dNe_de_mid[i_s, :],
-                                                     gamma=gamma,
-                                                     E_comov=e_comov)
-                dNe_de_mid_comov[i_s, :] = dn_comov_
-            self.dNe_de_mid_comov = dNe_de_mid_comov
-        
+            g_unique, dNe_de_unique = self.ibs.g_mid, self.dNe_de_mid
         if self.ibs.ndim == 3:
-            dNe_de_mid_comov_1horn = np.zeros((self.ibs.n-1, e_comov.size))
-            for i_s, gamma in enumerate(self.ibs.g_mid[0, :]):
-                e_, dn_comov_ = lor_trans_e_spec_iso(E_lab=self.e_vals,
-                                                     dN_dE_lab=self.dNe_de_mid[0, i_s, :],
-                                                     gamma=gamma,
-                                                     E_comov=e_comov)
-                dNe_de_mid_comov_1horn[i_s, :] = dn_comov_
-            self.dNe_de_mid_comov = np.array([dNe_de_mid_comov_1horn for _i in range(self.ibs.n_phi)])
+            g_unique, dNe_de_unique = self.ibs.g_mid[0, :], self.dNe_de_mid[0, :, :]
+            
+        if self.el_transform == 'iso':
+            return self.e_vals, dNe_de_unique
+        mu_los_primes = np.cos(vector_angle(self.ibs.unit_los, 
+                                            self.ibs.unit_beta_mid,
+                                            vec_beta=self.ibs.vec_beta_mid,
+                                            lor_trans=True))
+        e_comov = self._e_vals_comov(self.e_vals, self.ibs.g_mid)
         
+        if self.el_transform == 'forward' and self.ibs.ndim == 3:
+            dNe_de_mid_comov = np.zeros((self.ibs.n_phi, g_unique.size, e_comov.size))
+            for i_f in range(self.ibs.n_phi):
+                for i_s in range(self.ibs.n-1):
+                    _, dNe_de_mid_comov[i_f, i_s, :] = lor_trans_e_spec_aniso(
+                                                    self.e_vals, self.dNe_de_mid[i_f, i_s, :],
+                                                    gamma=self.ibs.g_mid[i_f, i_s], 
+                                                    mu_prime=mu_los_primes[i_f, i_s],
+                                                    transform_type=self.el_boost_type,
+                                                    E_comov=e_comov,
+                                                )
+            return e_comov, dNe_de_mid_comov
+                    
+        dNe_de_mid_comov_unique = np.zeros((g_unique.size, e_comov.size))
+
+
+        for i_s, g in enumerate(g_unique):
+            dNe_de_mid_comov_unique[i_s, :] = self._calculate_comoving_one_zone(
+                                            _e_vals=self.e_vals,
+                                            _dNede=dNe_de_unique[i_s, :],
+                                            _g = g,
+                                            e_comov=e_comov)
+        if self.ibs.ndim == 2:
+            dNe_de_mid_comov = dNe_de_mid_comov_unique
+        if self.ibs.ndim == 3:
+            dNe_de_mid_comov = np.array([dNe_de_mid_comov_unique for _i in range(self.ibs.n_phi)])
+        return e_comov, dNe_de_mid_comov
         
+    def _calculate_comoving_e_spec(self):            
+        e_comov, dNe_de_mid_comov = self._calculate_comoving_e_spec_aux()
+        self.dNe_de_mid_comov = dNe_de_mid_comov
+        self.e_vals_comov = e_comov
         self.n_i_mid_comov = trapz_loglog(np.abs(self.dNe_de_mid_comov),
                                         e_comov, axis=-1) 
         self.dNe_de_tot_comov = np.sum(self.dNe_de_mid_comov, axis=tuple(range(self.dNe_de_mid_comov.ndim-1)))
         self.ntot_comov = np.sum(self.n_i_mid_comov)
-        
+
     def calculate(self, to_return=False, require_lorentz=True):
         """
         Calculates the electron spectrum on the IBS.
