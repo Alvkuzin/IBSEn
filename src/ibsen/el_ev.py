@@ -1418,7 +1418,7 @@ class ElectronsOnIBS: #!!!
         return result
 
 
-    def analyt_adv_Ntot_self(self, epsrel=1e-6):
+    def analyt_adv_Ntot_self(self, epsrel=3e-3):
         r"""Evaluate the energy-integrated A.8 normalization along one horn.
 
         With q(s) = integral f_inject(s, E) dE, the required integral is

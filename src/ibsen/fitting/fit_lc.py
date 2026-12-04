@@ -47,7 +47,7 @@ default_params = { "sys_name": "psrb",
               'incl_puls_vel': True,
               
               "n_ibs": 15, "n_phi": 23, "gamma_max": g0_test,
-              "s_max_g": SMAX, "s_max" : SMAX, "coef_quench": 0.0, "shield_star": 5.0,
+              "s_max_g": SMAX, "s_max" : SMAX, "coef_quench": 0.0, "shield_star": 0.0,
               "ibs_ndim": 3,
               
               "cooling": "stat_mimic", "to_inject_e": "secpl", "beta_e": 2.0, "p_e": 2.0,
@@ -58,7 +58,7 @@ default_params = { "sys_name": "psrb",
               "lorentz_boost": True,
               'el_boost_type': 'c',
               'boost_type': 'c',
-              'el_transform': 'avg',
+              'el_transform': 'iso',
               
               "mechanisms": ['s', 'i'], 
               "method" : "simple",
