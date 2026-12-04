@@ -1258,6 +1258,9 @@ def _lor_trans_e_spec_kernel(
     """
     if transform_type in ('blob', 'blobs', 'b'):
         J = 1. / A
+        
+    elif transform_type in ('blob_old', 'blobs_old', 'b_old'):
+        J = A
 
     elif transform_type in ('continuous', 'c', 'cont', 'contin'):
         J = gamma / A**2
